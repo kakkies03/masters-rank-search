@@ -92,7 +92,7 @@ window.__jb = {
     const rows = trs.filter(r => r !== head)
       .map(r => [...r.querySelectorAll('td')].map(c => c.innerText.replace(/\s+/g, ' ').trim()))
       .filter(r => r.length);
-    return { cond, header, rows,
+    return { cond, header, rows, ready: document.readyState === 'complete',
              page: sel ? sel.selectedIndex + 1 : null, pages: sel ? sel.options.length : null };
   }
 };
@@ -114,11 +114,18 @@ def safe_eval(page, expr, arg=None):
 
 
 def wait_for(page, ok, what):
+    # ページの読み込み途中だと表が途中までしか無いことがあるので、
+    # 読み込み完了（readyState=complete）かつ 2回続けて同じ内容になるまで待つ
     end = time.time() + WAIT_TIMEOUT
+    last = None
     while time.time() < end:
         r = safe_eval(page, "() => window.__jb && window.__jb.read()")
-        if r and ok(r):
-            return r
+        if r and r.get("ready") and ok(r):
+            if last is not None and sig(r) == last:
+                return r
+            last = sig(r)
+        else:
+            last = None
         time.sleep(0.4)
     raise RuntimeError(f"{what} を待ちましたが表示されませんでした")
 
@@ -214,7 +221,9 @@ def scrape_group(page, year, g, sex, pool, max_pages):
         for attempt in range(3):
             page.click('[data-jb="next"]')
             try:
-                r = wait_for(page, lambda x: x["rows"] and sig(x) != prev, f"{n + 1}ページ目")
+                want_page = (r["page"] + 1) if r["page"] else None
+                r = wait_for(page, lambda x: x["rows"] and sig(x) != prev
+                             and (want_page is None or x["page"] == want_page), f"{n + 1}ページ目")
                 break
             except RuntimeError:
                 if attempt == 2:
